@@ -190,3 +190,6 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 models/*.pt
+
+frontend/node_modules/
+frontend/dist/

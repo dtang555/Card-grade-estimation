@@ -55,9 +55,9 @@ class CardDataset(Dataset):
 
 
 class TwoViewNet(nn.Module):
-    def __init__(self):
+    def __init__(self, pretrained=True):
         super().__init__()
-        base = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
+        base = models.resnet18(weights=models.ResNet18_Weights.DEFAULT if pretrained else None)
         base.fc = nn.Identity()
         self.backbone = base
         self.head = nn.Sequential(
@@ -184,3 +184,4 @@ def main(epochs=20, weighted=False, batch_size=16, lr=1.5e-4, min_pred_std=1.0):
 if __name__ == "__main__":
     n_epochs = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     main(n_epochs, weighted="weighted" in sys.argv[2:])
+

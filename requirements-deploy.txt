@@ -1,0 +1,10 @@
+flask
+gunicorn
+pillow
+numpy
+pandas
+opencv-python-headless
+huggingface_hub
+loguru
+python-dotenv
+tqdm

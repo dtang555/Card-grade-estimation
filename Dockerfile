@@ -1,0 +1,28 @@
+# --- Stage 1: build the React interface ---
+FROM node:20-slim AS frontend
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# --- Stage 2: Python API that serves the built interface ---
+FROM python:3.12-slim
+WORKDIR /app
+
+# CPU-only PyTorch keeps the image around 1 GB instead of several
+RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+COPY requirements-deploy.txt .
+RUN pip install --no-cache-dir -r requirements-deploy.txt
+
+COPY image_analysis ./image_analysis
+COPY pyproject.toml ./
+COPY --from=frontend /frontend/dist ./frontend/dist
+
+# Download the trained weights at build time so startup is fast
+ARG MODEL_REPO=YOUR_HF_USERNAME/card-grader
+RUN python -c "from huggingface_hub import hf_hub_download; hf_hub_download('${MODEL_REPO}', 'resnet18_full_weighted.pt', local_dir='models')"
+
+ENV PORT=7860 HOME=/tmp
+EXPOSE 7860
+CMD gunicorn -b 0.0.0.0:${PORT} -w 1 --timeout 120 image_analysis.app:app

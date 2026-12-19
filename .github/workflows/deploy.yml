@@ -1,4 +1,4 @@
-name: Deploy to Hugging Face Space
+name: Deploy to Azure Container Apps
 
 # Runs after CI passes on main, or by hand from the Actions tab.
 on:
@@ -8,39 +8,59 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  packages: write # push the image to GitHub Container Registry
+
+env:
+  IMAGE: ghcr.io/dtang555/card-grade-estimation
+
 jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      HF_SPACE: ${{ vars.HF_SPACE }}
+      AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Check configuration
-        run: |
-          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
-            echo "::error::Set the HF_TOKEN secret and HF_SPACE variable (e.g. dtang555/card-grade-estimator) in repo settings."
-            exit 1
-          fi
-      - name: Stage the files the Space needs
-        run: |
-          mkdir -p staging
-          cp -r Dockerfile .dockerignore requirements-deploy.txt pyproject.toml LICENSE image_analysis staging/
-          rsync -a --exclude node_modules --exclude dist frontend staging/
-          cp space/README.md staging/README.md
-      - name: Upload to the Space
-        run: |
-          pip install -q huggingface_hub
-          python - <<'PY'
-          import os
-          from huggingface_hub import HfApi
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
-              repo_id=os.environ["HF_SPACE"],
-              repo_type="space",
-              folder_path="staging",
-              commit_message=f"Deploy {os.environ['GITHUB_SHA'][:7]} from GitHub Actions",
-              delete_patterns=["image_analysis/**", "frontend/**"],
-          )
-          PY
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: MODEL_REPO=${{ vars.MODEL_REPO || 'dtang555/card-grader' }}
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.event.workflow_run.head_sha || github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Log in to Azure
+        if: env.AZURE_CREDENTIALS != ''
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Roll out the new image
+        if: env.AZURE_CREDENTIALS != ''
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          az containerapp update \
+            --name "${{ vars.AZURE_CONTAINERAPP || 'card-grader' }}" \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP || 'card-grader-rg' }}" \
+            --image "${{ env.IMAGE }}:${{ github.event.workflow_run.head_sha || github.sha }}" \
+            --query properties.configuration.ingress.fqdn -o tsv
+
+      - name: Note when Azure isn't connected yet
+        if: env.AZURE_CREDENTIALS == ''
+        run: echo "::notice::Image pushed. Add the AZURE_CREDENTIALS secret to roll it out to the Container App automatically."

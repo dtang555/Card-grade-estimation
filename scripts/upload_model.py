@@ -26,7 +26,7 @@ regressed with a small MLP. Trained with class-weighted Smooth L1 loss.
 
 Test split (2,587 cards): MAE 0.673, balanced MAE 1.218, exact 52.0%, within one grade 89.6%.
 
-Code, data preparation and evaluation: https://github.com/dtang555/image-analysis
+Code, data preparation and evaluation: https://github.com/dtang555/Card-grade-estimation
 Not affiliated with or endorsed by any grading company; outputs are estimates.
 """
 

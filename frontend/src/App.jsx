@@ -113,7 +113,7 @@ export default function App() {
           with any grading company. Your photos are processed in memory and not stored.
         </p>
         <p>
-          <a href="https://github.com/dtang555/image-analysis">Source code and results</a>
+          <a href="https://github.com/dtang555/Card-grade-estimation">Source code and results</a>
         </p>
       </footer>
     </div>

@@ -1,8 +1,12 @@
 # Card Grade Estimation
 
-[![CI](https://github.com/dtang555/image-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/dtang555/image-analysis/actions/workflows/ci.yml)
+[![CI](https://github.com/dtang555/Card-grade-estimation/actions/workflows/ci.yml/badge.svg)](https://github.com/dtang555/Card-grade-estimation/actions/workflows/ci.yml)
 
+<<<<<<< ours
 **Live demo:** https://huggingface.co/spaces/dtang555/card-grade-estimator
+=======
+**Live demo:** LIVE_DEMO_URL
+>>>>>>> theirs
 
 Estimating the PSA grade (1-10) of a Pokemon trading card from photos of its front and back, using a PyTorch model trained on real graded cards, with a web app for testing your own cards.
 
@@ -10,7 +14,7 @@ Estimating the PSA grade (1-10) of a Pokemon trading card from photos of its fro
 
 ## Overview
 
-Given a front and back image of a card, the model predicts a single number: the expected PSA grade. Both views go through one shared ResNet18 backbone, and their features are combined by a small regression head. A React web app backed by a Flask inference API lets you upload your own photos and see a live prediction, with an automatic cropping step that isolates the card from slab casing and background clutter first. It ships as one Docker image, is tested and built in GitHub Actions, and deploys automatically to Hugging Face Spaces.
+Given a front and back image of a card, the model predicts a single number: the expected PSA grade. Both views go through one shared ResNet18 backbone, and their features are combined by a small regression head. A React web app backed by a Flask inference API lets you upload your own photos and see a live prediction, with an automatic cropping step that isolates the card from slab casing and background clutter first. It ships as one Docker image, is tested and built in GitHub Actions, and deploys automatically to Azure Container Apps.
 
 The project includes data cleaning, a reproducible split, honest baselines, GPU training, evaluation that doesn't hide behind class imbalance, and a deployable demo with real debugging along the way.
 
@@ -94,7 +98,7 @@ Per-grade results for the class-weighted model (test split):
 - **Frontend** (`frontend/`): React 18 + Vite. Drag-and-drop upload slots, client-side size checks, a result card showing the grade, where the score sits on the 1-10 scale, and the cropped images the model actually saw, so users can tell when a bad crop is the problem.
 - **API** (`image_analysis/app.py`): Flask under gunicorn. Validates uploads (both sides required, 10 MB per photo, JSON errors for unreadable files), preprocesses, runs the model, and returns the grade with inference time and model version. Weights load once at startup instead of on the first request.
 - **Packaging** (`Dockerfile`): a multi-stage build. Node builds the React app, then a slim Python image with CPU-only PyTorch serves both the API and the static files from one process. Trained weights live in a separate Hugging Face model repo and are pulled at build time, so the code repo stays small.
-- **CI/CD** (`.github/workflows/`): every push and PR runs ruff, the pytest suite (API, preprocessing and model tests, with the network stubbed out), a production frontend build, and a Docker build plus container smoke test. When CI passes on `main`, the deploy workflow pushes the app to the Space.
+- **CI/CD** (`.github/workflows/`): every push and PR runs ruff, the pytest suite (API, preprocessing and model tests, with the network stubbed out), a production frontend build, and a Docker build plus container smoke test. When CI passes on `main`, the deploy workflow builds the image, pushes it to GitHub Container Registry and rolls it out to Azure Container Apps.
 
 ### Run locally
 
@@ -132,7 +136,7 @@ Built from the [Cookiecutter Data Science](https://cookiecutter-data-science.dri
 ```
 ├── .github/workflows
 │   ├── ci.yml          <- lint, tests, frontend build, Docker build + smoke test
-│   └── deploy.yml      <- push to the Hugging Face Space after CI passes on main
+│   └── deploy.yml      <- build image, push to ghcr.io, update the Azure Container App
 ├── data
 │   ├── raw/            <- downloaded shards and metadata.csv (not in git)
 │   ├── interim/images/ <- resized card images (not in git)
@@ -148,7 +152,6 @@ Built from the [Cookiecutter Data Science](https://cookiecutter-data-science.dri
 ├── reports/            <- per-grade CSVs and figures used in this README
 ├── scripts/
 │   └── upload_model.py <- publish the checkpoint to a Hugging Face model repo
-├── space/README.md     <- Hugging Face Space config (Docker SDK, port 7860)
 ├── tests/              <- pytest suite for the API, preprocessing and model
 ├── Dockerfile
 ├── pyproject.toml
@@ -197,13 +200,38 @@ make lint
 
 ## Deployment
 
-One-time setup:
+The app runs on **Azure Container Apps**, which scales to zero when idle and wakes on the next request. The image is stored in GitHub Container Registry and the trained weights in a public Hugging Face model repo, pulled in at build time.
 
-1. **Publish the weights.** `huggingface-cli login`, then `python scripts/upload_model.py <hf-username>/card-grader`.
-2. **Create the Space** on Hugging Face with the Docker SDK. In its settings, add a variable `MODEL_REPO` = `<hf-username>/card-grader`.
-3. **Connect GitHub.** In this repo's Settings > Secrets and variables > Actions, add a secret `HF_TOKEN` (a Hugging Face token with write access) and a variable `HF_SPACE` = `<hf-username>/card-grade-estimator`.
+```
+push to main ─▶ CI (lint, tests, builds) ─▶ deploy.yml: build image ─▶ ghcr.io ─▶ az containerapp update
+```
 
-After that, every push to `main` that passes CI redeploys the Space. The free CPU tier sleeps when idle, so the first request after a while takes longer while it starts up.
+One-time setup (PowerShell, with the Azure CLI):
+
+```powershell
+# 1. Publish the weights (once per retrain)
+python scripts/upload_model.py <hf-username>/card-grader
+
+# 2. Resource group and Container Apps environment
+az login
+az extension add --name containerapp --upgrade
+az provider register --namespace Microsoft.App
+az provider register --namespace Microsoft.OperationalInsights
+az group create -n card-grader-rg -l canadacentral
+az containerapp env create -n card-grader-env -g card-grader-rg -l canadacentral
+
+# 3. After the first deploy run has pushed the image (and the GHCR package is public)
+az containerapp create -n card-grader -g card-grader-rg --environment card-grader-env `
+  --image ghcr.io/dtang555/card-grade-estimation:latest `
+  --target-port 7860 --ingress external --cpu 1 --memory 2Gi --min-replicas 0 --max-replicas 1
+
+# 4. Credentials that let GitHub Actions update only this resource group
+$sub = az account show --query id -o tsv
+az ad sp create-for-rbac --name gh-card-grader --role contributor `
+  --scopes /subscriptions/$sub/resourceGroups/card-grader-rg --json-auth
+```
+
+Save the JSON from step 4 as the repository secret `AZURE_CREDENTIALS`. From then on, every push to `main` that passes CI builds a new image and rolls it out. Because the app scales to zero, the first request after an idle period takes longer while a container starts and loads the model.
 
 ## Roadmap
 

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dtang555/image-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/dtang555/image-analysis/actions/workflows/ci.yml)
 
-**Live demo:** https://huggingface.co/spaces/YOUR_HF_USERNAME/card-grade-estimator
+**Live demo:** https://huggingface.co/spaces/dtang555/card-grade-estimator
 
 Estimating the PSA grade (1-10) of a Pokemon trading card from photos of its front and back, using a PyTorch model trained on real graded cards, with a web app for testing your own cards.
 

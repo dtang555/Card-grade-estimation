@@ -1,4 +1,5 @@
-﻿"""Download shards, cache resized images, and build the card index."""
+"""Download shards, cache resized images, and build the card index."""
+
 import io
 from pathlib import Path
 import sys
@@ -22,9 +23,7 @@ def download(n_shards):
     hf_hub_download(REPO_ID, "metadata.csv", repo_type="dataset", local_dir=RAW)
     return [
         Path(
-            hf_hub_download(
-                REPO_ID, f"data_shard_{i:04d}.tar", repo_type="dataset", local_dir=RAW
-            )
+            hf_hub_download(REPO_ID, f"data_shard_{i:04d}.tar", repo_type="dataset", local_dir=RAW)
         )
         for i in range(n_shards)
     ]
@@ -54,9 +53,7 @@ def cache_images(shards):
 
 def _split(df, test_size, seed=42):
     try:
-        return train_test_split(
-            df, test_size=test_size, stratify=df["grade"], random_state=seed
-        )
+        return train_test_split(df, test_size=test_size, stratify=df["grade"], random_state=seed)
     except ValueError:  # a grade has too few cards in this subset
         return train_test_split(df, test_size=test_size, random_state=seed)
 
@@ -71,15 +68,13 @@ def build_index():
     df["qualifier"] = df["grade"].str.extract(r"\((\w+)\)")[0]
     cards = df.drop_duplicates("card_id").copy()
     cards["grade"] = cards["grade_num"].astype(int)
-    cards = cards[
-        ["card_id", "grade", "qualifier", "card_name", "year", "brand", "subject"]
-    ]
+    cards = cards[["card_id", "grade", "qualifier", "card_name", "year", "brand", "subject"]]
 
     have = {p.stem for p in IMAGES.glob("*.jpg")}
     both = cards["card_id"].map(lambda c: all(f"{c}_{s}" in have for s in SIDES))
     cards = cards[both].reset_index(drop=True)
 
-    train, rest = _split(cards, 0.2)
+    _train, rest = _split(cards, 0.2)
     val, test = _split(rest, 0.5)
     cards["split"] = "train"
     cards.loc[cards["card_id"].isin(val["card_id"]), "split"] = "val"
@@ -100,11 +95,15 @@ def main(n_shards=1):
     print(cards["grade"].value_counts().sort_index().to_string())
     train = cards[cards["split"] == "train"]
     test = cards[cards["split"] == "test"]
-    print(f"\nbaseline: always predict 10 -> accuracy {(test['grade'] == 10).mean():.3f}, "
-          f"MAE {(test['grade'] - 10).abs().mean():.3f}")
+    print(
+        f"\nbaseline: always predict 10 -> accuracy {(test['grade'] == 10).mean():.3f}, "
+        f"MAE {(test['grade'] - 10).abs().mean():.3f}"
+    )
     med = train["grade"].median()
-    print(f"baseline: always predict median ({med:g}) -> "
-          f"MAE {(test['grade'] - med).abs().mean():.3f}")
+    print(
+        f"baseline: always predict median ({med:g}) -> "
+        f"MAE {(test['grade'] - med).abs().mean():.3f}"
+    )
 
 
 if __name__ == "__main__":

@@ -13,8 +13,15 @@ const GRADE_NAMES = {
 };
 
 export default function Result({ result }) {
-  const { grade_raw, grade_rounded, front_crop, back_crop, front_cropped, back_cropped } =
-    result;
+  const {
+    grade_raw,
+    grade_rounded,
+    front_crop,
+    back_crop,
+    front_cropped,
+    back_cropped,
+    inference_ms,
+  } = result;
   const markerPos = ((grade_raw - 1) / 9) * 100;
   const uncropped = [!front_cropped && "front", !back_cropped && "back"].filter(Boolean);
 
@@ -42,6 +49,7 @@ export default function Result({ result }) {
         <p className="scale-note">
           Model score {grade_raw.toFixed(2)}. On held-out test cards the model is within one
           grade about 90% of the time.
+          {inference_ms != null && ` Graded in ${Math.round(inference_ms)} ms.`}
         </p>
       </div>
 

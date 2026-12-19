@@ -1,7 +1,8 @@
-﻿"""Evaluate a saved model on the test split: per-grade metrics + confusion matrix.
+"""Evaluate a saved model on the test split: per-grade metrics + confusion matrix.
 
 Usage: python -m image_analysis.modeling.evaluate [tag]   (tag: full or full_weighted)
 """
+
 import sys
 
 import matplotlib.pyplot as plt

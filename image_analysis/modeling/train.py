@@ -1,13 +1,14 @@
-﻿"""Train a two-view (front + back) ResNet18 to regress the PSA grade.
+"""Train a two-view (front + back) ResNet18 to regress the PSA grade.
 
 Usage: python image_analysis/modeling/train.py [epochs] [weighted]
 """
+
 from pathlib import Path
 import sys
 import time
 
-from PIL import Image
 import pandas as pd
+from PIL import Image
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
@@ -106,7 +107,9 @@ def baseline_report(train_df, test_df):
         err = (test_df["grade"] - c).abs()
         balanced = err.groupby(test_df["grade"]).mean().mean()
         exact = (test_df["grade"] == round(c)).mean()
-        print(f"baseline {name}: MAE {err.mean():.3f}  balanced MAE {balanced:.3f}  exact {exact:.3f}")
+        print(
+            f"baseline {name}: MAE {err.mean():.3f}  balanced MAE {balanced:.3f}  exact {exact:.3f}"
+        )
 
 
 def main(epochs=20, weighted=False, batch_size=16, lr=1.5e-4, min_pred_std=1.0):
@@ -117,15 +120,22 @@ def main(epochs=20, weighted=False, batch_size=16, lr=1.5e-4, min_pred_std=1.0):
     loaders = {
         "train": DataLoader(
             CardDataset(df[df["split"] == "train"], TRAIN_TF),
-            batch_size=batch_size, shuffle=True, num_workers=4, persistent_workers=True,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=4,
+            persistent_workers=True,
         ),
         "val": DataLoader(
             CardDataset(df[df["split"] == "val"], EVAL_TF),
-            batch_size=batch_size, num_workers=4, persistent_workers=True,
+            batch_size=batch_size,
+            num_workers=4,
+            persistent_workers=True,
         ),
         "test": DataLoader(
             CardDataset(df[df["split"] == "test"], EVAL_TF),
-            batch_size=batch_size, num_workers=4, persistent_workers=True,
+            batch_size=batch_size,
+            num_workers=4,
+            persistent_workers=True,
         ),
     }
     model = TwoViewNet().to(device)
@@ -155,7 +165,11 @@ def main(epochs=20, weighted=False, batch_size=16, lr=1.5e-4, min_pred_std=1.0):
             if i % 200 == 0:
                 print(f"  epoch {ep}: batch {i}/{n_batches}", flush=True)
         val = evaluate(model, loaders["val"], device)
-        flag = "" if val["pred_std"] > min_pred_std else "  [SKIPPED: pred_std too low, likely collapsed]"
+        flag = (
+            ""
+            if val["pred_std"] > min_pred_std
+            else "  [SKIPPED: pred_std too low, likely collapsed]"
+        )
         print(
             f"epoch {ep} ({(time.time() - start) / 60:.1f} min): "
             f"train loss {total / len(loaders['train'].dataset):.3f} | "
@@ -184,4 +198,3 @@ def main(epochs=20, weighted=False, batch_size=16, lr=1.5e-4, min_pred_std=1.0):
 if __name__ == "__main__":
     n_epochs = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     main(n_epochs, weighted="weighted" in sys.argv[2:])
-

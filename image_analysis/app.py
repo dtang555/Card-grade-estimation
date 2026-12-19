@@ -3,10 +3,12 @@
 Local:   python image_analysis/app.py           (http://127.0.0.1:5000)
 Hosted:  gunicorn image_analysis.app:app        (see Dockerfile)
 """
+
 import base64
 import io
 import os
 from pathlib import Path
+import time
 
 import cv2
 from flask import Flask, jsonify, request, send_from_directory
@@ -23,7 +25,11 @@ app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # two photos, up to 10 MB each
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-CKPT = MODELS / "resnet18_full_weighted.pt"
+CKPT = Path(os.environ.get("MODEL_PATH", MODELS / "resnet18_full_weighted.pt"))
+MODEL_VERSION = os.environ.get("MODEL_VERSION", "resnet18-two-view-weighted-v1")
+
+# Free hosting tiers give only a couple of CPU cores; more threads than cores slows inference.
+torch.set_num_threads(int(os.environ.get("TORCH_THREADS", max(1, (os.cpu_count() or 2)))))
 
 _model = None
 
@@ -109,7 +115,7 @@ def predict():
     try:
         front, front_url, front_cropped = prepare(request.files["front"])
         back, back_url, back_cropped = prepare(request.files["back"])
-    except Exception:
+    except (OSError, ValueError, cv2.error):  # PIL raises UnidentifiedImageError (an OSError)
         return jsonify({"error": "One of the photos couldn't be read. Use a JPG or PNG."}), 400
 
     try:
@@ -117,24 +123,36 @@ def predict():
     except FileNotFoundError as e:
         return jsonify({"error": str(e)}), 503
 
+    start = time.perf_counter()
     with torch.no_grad():
         pred = model(front.to(DEVICE), back.to(DEVICE)).clamp(1, 10).item()
+    inference_ms = round((time.perf_counter() - start) * 1000, 1)
+    app.logger.info("prediction %.2f in %.1f ms", pred, inference_ms)
 
     return jsonify(
         {
             "grade_raw": pred,
-            "grade_rounded": int(round(pred)),
+            "grade_rounded": round(pred),
             "front_crop": front_url,
             "back_crop": back_url,
             "front_cropped": front_cropped,
             "back_cropped": back_cropped,
+            "inference_ms": inference_ms,
+            "model_version": MODEL_VERSION,
         }
     )
 
 
 @app.get("/api/health")
 def health():
-    return jsonify({"status": "ok"})
+    return jsonify(
+        {
+            "status": "ok",
+            "model_loaded": _model is not None,
+            "model_version": MODEL_VERSION,
+            "device": DEVICE,
+        }
+    )
 
 
 @app.errorhandler(413)
@@ -152,6 +170,13 @@ def frontend(path="index.html"):
         return send_from_directory(FRONTEND, path)
     return send_from_directory(FRONTEND, "index.html")
 
+
+# In the container, load the weights at startup so the first visitor isn't the one who waits.
+if os.environ.get("PRELOAD_MODEL") == "1":
+    try:
+        get_model()
+    except FileNotFoundError as e:
+        app.logger.warning("Model not loaded at startup: %s", e)
 
 if __name__ == "__main__":
     app.run(debug=True, port=5000)

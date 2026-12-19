@@ -1,4 +1,8 @@
-﻿# Card Grade Estimation 
+# Card Grade Estimation
+
+[![CI](https://github.com/dtang555/image-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/dtang555/image-analysis/actions/workflows/ci.yml)
+
+**Live demo:** https://huggingface.co/spaces/YOUR_HF_USERNAME/card-grade-estimator
 
 Estimating the PSA grade (1-10) of a Pokemon trading card from photos of its front and back, using a PyTorch model trained on real graded cards, with a web app for testing your own cards.
 
@@ -6,7 +10,7 @@ Estimating the PSA grade (1-10) of a Pokemon trading card from photos of its fro
 
 ## Overview
 
-Given a front and back image of a card, the model predicts a single number: the expected PSA grade. Both views go through one shared ResNet18 backbone, and their features are combined by a small regression head. A Flask app lets you upload your own photos and see a live prediction, with an automatic cropping step that isolates the card from slab casing and background clutter first.
+Given a front and back image of a card, the model predicts a single number: the expected PSA grade. Both views go through one shared ResNet18 backbone, and their features are combined by a small regression head. A React web app backed by a Flask inference API lets you upload your own photos and see a live prediction, with an automatic cropping step that isolates the card from slab casing and background clutter first. It ships as one Docker image, is tested and built in GitHub Actions, and deploys automatically to Hugging Face Spaces.
 
 The project includes data cleaning, a reproducible split, honest baselines, GPU training, evaluation that doesn't hide behind class imbalance, and a deployable demo with real debugging along the way.
 
@@ -73,15 +77,40 @@ Per-grade results for the class-weighted model (test split):
 
 ![Confusion matrix](reports/figures/confusion_matrix_full_weighted.png)
 
-## Web demo
+## Web app
 
-`image_analysis/app.py` is a small Flask app for trying the model on your own card photos:
-
-```bash
-python image_analysis/app.py
+```
+ Browser (React + Vite)                Flask API (gunicorn)                 PyTorch
+ ─────────────────────                 ─────────────────────                ────────────────────
+ upload front + back  ── POST ──▶  /api/predict                          TwoViewNet (ResNet18)
+ drag-and-drop, size      multipart   1. EXIF fix, rotate to portrait      loaded once at startup
+ checks, previews                     2. OpenCV auto-crop to the card  ──▶ CPU inference ~120 ms
+ grade label + 1-10   ◀── JSON ────   3. resize + normalise                (2 threads)
+ scale, cropped views                 4. clamp to 1-10, timing, version
+                                     /api/health  (model state, version)
+                                     /*  serves the built React app
 ```
 
-Open `http://127.0.0.1:5000`, upload a front and back photo, and get a predicted grade. It works with full slab photos (not just tightly-cropped scans), since uploads first go through an auto-crop step.
+- **Frontend** (`frontend/`): React 18 + Vite. Drag-and-drop upload slots, client-side size checks, a result card showing the grade, where the score sits on the 1-10 scale, and the cropped images the model actually saw, so users can tell when a bad crop is the problem.
+- **API** (`image_analysis/app.py`): Flask under gunicorn. Validates uploads (both sides required, 10 MB per photo, JSON errors for unreadable files), preprocesses, runs the model, and returns the grade with inference time and model version. Weights load once at startup instead of on the first request.
+- **Packaging** (`Dockerfile`): a multi-stage build. Node builds the React app, then a slim Python image with CPU-only PyTorch serves both the API and the static files from one process. Trained weights live in a separate Hugging Face model repo and are pulled at build time, so the code repo stays small.
+- **CI/CD** (`.github/workflows/`): every push and PR runs ruff, the pytest suite (API, preprocessing and model tests, with the network stubbed out), a production frontend build, and a Docker build plus container smoke test. When CI passes on `main`, the deploy workflow pushes the app to the Space.
+
+### Run locally
+
+```bash
+# Production-style: build the UI once, Flask serves it
+cd frontend && npm ci && npm run build && cd ..
+python image_analysis/app.py            # http://127.0.0.1:5000
+
+# Or with hot reload: Flask on :5000, Vite dev server on :5173 proxies /api to it
+python image_analysis/app.py
+cd frontend && npm run dev
+```
+
+### Auto-crop
+
+Uploads work with full slab photos (not just tightly-cropped scans), since uploads first go through an auto-crop step.
 
 **Auto-crop, and a bug found along the way:** uploaded photos are cropped to the card's rectangular boundary with OpenCV before resizing, using Canny edge detection and contour finding, so a user doesn't have to manually crop out slab plastic, PSA label bars, or background. The first version silently failed on slab photos with dark backgrounds: it used `RETR_EXTERNAL`, which only returns outermost contours, so it matched the photo's own outer border instead of the card's boundary nested inside it, then fell back to the un-cropped image without any indication something had gone wrong. This caused true PSA 10s to be scored as low as 4-6. Debugging it (dumping candidate contours with their area and aspect ratio) showed the fix: switch to `RETR_TREE` so nested contours are considered, add an upper bound on contour area to reject near-full-image matches, and lower the Canny thresholds to pick up fainter edges against dark backgrounds. After the fix, predictions on the same test photos moved much closer to their known grades. This is a good example of a silent-fallback bug: it never errored, it just quietly did nothing, which made it easy to mistake for a model-accuracy problem rather than a preprocessing bug.
 
@@ -101,23 +130,30 @@ Open `http://127.0.0.1:5000`, upload a front and back photo, and get a predicted
 Built from the [Cookiecutter Data Science](https://cookiecutter-data-science.drivendata.org/) template.
 
 ```
+├── .github/workflows
+│   ├── ci.yml          <- lint, tests, frontend build, Docker build + smoke test
+│   └── deploy.yml      <- push to the Hugging Face Space after CI passes on main
 ├── data
 │   ├── raw/            <- downloaded shards and metadata.csv (not in git)
 │   ├── interim/images/ <- resized card images (not in git)
 │   └── processed/      <- index.csv with card IDs, grades and splits
+├── frontend/           <- React + Vite web interface
 ├── image_analysis
+│   ├── app.py          <- Flask API: upload handling, auto-crop, inference; serves the UI
 │   ├── dataset.py      <- download, cache and split the data
-│   ├── app.py          <- Flask web demo (upload photos, auto-crop, predict)
-│   ├── templates/       <- HTML for the web demo
 │   └── modeling
 │       ├── train.py    <- train the two-view ResNet18 (plain or class-weighted)
 │       └── evaluate.py <- per-grade metrics and confusion matrix
-├── models/             <- trained weights (not in git)
-├── reports/             <- per-grade CSVs and figures used in this README
-├── notebooks/
-├── tests/
+├── models/             <- trained weights (not in git; hosted on Hugging Face)
+├── reports/            <- per-grade CSVs and figures used in this README
+├── scripts/
+│   └── upload_model.py <- publish the checkpoint to a Hugging Face model repo
+├── space/README.md     <- Hugging Face Space config (Docker SDK, port 7860)
+├── tests/              <- pytest suite for the API, preprocessing and model
+├── Dockerfile
 ├── pyproject.toml
-└── requirements.txt
+├── requirements.txt         <- full training environment
+└── requirements-deploy.txt  <- slim set for the hosted app
 ```
 
 ## Setup
@@ -151,9 +187,23 @@ python image_analysis/modeling/train.py 10 weighted
 # 3. Per-grade metrics and confusion matrix on the test split
 python -m image_analysis.modeling.evaluate full_weighted
 
-# 4. Try it on your own card photos
+# 4. Try it on your own card photos (see Web app > Run locally)
 python image_analysis/app.py
+
+# Tests and lint
+python -m pytest tests
+make lint
 ```
+
+## Deployment
+
+One-time setup:
+
+1. **Publish the weights.** `huggingface-cli login`, then `python scripts/upload_model.py <hf-username>/card-grader`.
+2. **Create the Space** on Hugging Face with the Docker SDK. In its settings, add a variable `MODEL_REPO` = `<hf-username>/card-grader`.
+3. **Connect GitHub.** In this repo's Settings > Secrets and variables > Actions, add a secret `HF_TOKEN` (a Hugging Face token with write access) and a variable `HF_SPACE` = `<hf-username>/card-grade-estimator`.
+
+After that, every push to `main` that passes CI redeploys the Space. The free CPU tier sleeps when idle, so the first request after a while takes longer while it starts up.
 
 ## Roadmap
 
@@ -161,7 +211,8 @@ python image_analysis/app.py
 - [ ] Investigate validation noise and a more stable checkpoint-selection rule (e.g. averaging over the last few epochs) before revisiting the lower-LR/augmentation experiment
 - [ ] Split by card design, not just card ID, to rule out design leakage
 - [ ] Try ordinal regression/classification instead of plain regression
-- [ ] Add tests and a GitHub Actions workflow for linting and tests
+- [x] Add tests and a GitHub Actions workflow for linting and tests
+- [ ] Collect opt-in user feedback ("what grade did it actually get?") to measure real-world photo accuracy
 
 ## Author
 

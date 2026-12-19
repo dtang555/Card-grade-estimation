@@ -1,0 +1,46 @@
+name: Deploy to Hugging Face Space
+
+# Runs after CI passes on main, or by hand from the Actions tab.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check configuration
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "::error::Set the HF_TOKEN secret and HF_SPACE variable (e.g. dtang555/card-grade-estimator) in repo settings."
+            exit 1
+          fi
+      - name: Stage the files the Space needs
+        run: |
+          mkdir -p staging
+          cp -r Dockerfile .dockerignore requirements-deploy.txt pyproject.toml LICENSE image_analysis staging/
+          rsync -a --exclude node_modules --exclude dist frontend staging/
+          cp space/README.md staging/README.md
+      - name: Upload to the Space
+        run: |
+          pip install -q huggingface_hub
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
+              repo_id=os.environ["HF_SPACE"],
+              repo_type="space",
+              folder_path="staging",
+              commit_message=f"Deploy {os.environ['GITHUB_SHA'][:7]} from GitHub Actions",
+              delete_patterns=["image_analysis/**", "frontend/**"],
+          )
+          PY
